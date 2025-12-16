@@ -211,44 +211,37 @@ def main(argv):
     # optional post-generation steps
     if args.verify:
         # compare contents of temp dir and repo
-        temp_files = {}
-        repo_files = {}
-        for details in generators.values():
-            if details['directory'] not in temp_files:
-                temp_files[details['directory']] = set()
-            temp_files[details['directory']].update(set(os.listdir(os.path.join(temp_dir, details['directory']))))
-            if details['directory'] not in repo_files:
-                repo_files[details['directory']] = set()
-            repo_files[details['directory']].update(set(os.listdir(os.path.join(repo_dir, details['directory']))) - set(verify_exclude))
-
-        # compare contents of temp dir and repo
-        files_match = True
-        for filename, details in generators.items():
-            if filename not in repo_files[details['directory']]:
+        temp_files = set(os.listdir(temp_dir))
+        repo_files = set(os.listdir(repo_dir))
+        for filename in sorted((temp_files | repo_files) - set(verify_exclude)):
+            temp_filename = os.path.join(temp_dir, filename)
+            repo_filename = os.path.join(repo_dir, filename)
+            if filename not in repo_files:
                 print('ERROR: Missing repo file', filename)
-                files_match = False
-            elif filename not in temp_files[details['directory']]:
+                return 2
+            elif filename not in temp_files:
                 print('ERROR: Missing generator for', filename)
-                files_match = False
-            elif not filecmp.cmp(os.path.join(temp_dir, details['directory'], filename),
-                            os.path.join(repo_dir, details['directory'], filename),
-                            shallow=False):
+                return 3
+            elif not filecmp.cmp(temp_filename, repo_filename, shallow=False):
                 print('ERROR: Repo files do not match generator output for', filename)
-                files_match = False
+                # print line diff on file mismatch
+                with open(temp_filename) as temp_file, open(repo_filename) as repo_file:
+                    print(''.join(difflib.unified_diff(temp_file.readlines(),
+                                                       repo_file.readlines(),
+                                                       fromfile='temp/' + filename,
+                                                       tofile=  'repo/' + filename)))
+                return 4
 
         # return code for test scripts
-        if files_match:
-            print('SUCCESS: Repo files match generator output')
-            return 0
-        return 1
+        print('SUCCESS: Repo files match generator output')
 
     elif args.incremental:
         # copy missing or differing files from temp directory to repo
-        for filename, details in generators.items():
-            temp_filename = os.path.join(temp_dir, details['directory'], filename)
-            repo_filename = os.path.join(repo_dir, details['directory'], filename)
+        for filename in os.listdir(temp_dir):
+            temp_filename = os.path.join(temp_dir, filename)
+            repo_filename = os.path.join(repo_dir, filename)
             if not os.path.exists(repo_filename) or \
-            not filecmp.cmp(temp_filename, repo_filename, shallow=False):
+               not filecmp.cmp(temp_filename, repo_filename, shallow=False):
                 print('update', repo_filename)
                 shutil.copyfile(temp_filename, repo_filename)
 
